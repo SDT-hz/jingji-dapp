@@ -29,7 +29,6 @@
         .status { margin-top: 15px; font-size: 13px; color: #d93025; word-break: break-all; line-height: 1.5; }
         .success { color: #188038; }
         
-        /* 历史记录样式 */
         .history-section { margin-top: 25px; text-align: left; display: none; }
         .history-title { font-size: 15px; font-weight: bold; color: #333; margin-bottom: 12px; border-bottom: 1px solid #eee; padding-bottom: 8px; display: flex; justify-content: space-between; }
         .history-list { max-height: 200px; overflow-y: auto; font-size: 13px; }
@@ -84,7 +83,6 @@
         <div id="status" class="status"></div>
         <div id="loading" class="loading">正在本地构建 Merkle Tree 及 Proof 数据，请稍候...</div>
 
-        <!-- 历史记录区域 -->
         <div class="history-section" id="historySection">
             <div class="history-title">
                 <span>链上领取记录</span>
@@ -95,11 +93,9 @@
     </div>
 
     <script>
-        // ================= 基础配置 =================
         const CONTRACT_ADDRESS = "0x5Fa4b57e0E7c24DE3A6971F931EF026FDA338a5E"; 
         const CLAIM_FEE = "0.005"; 
         
-        // 增加了 claimedAmount 和 SDTClaimed 事件用于查历史
         const ABI = [
             "function getRemainingClaimable(uint256 _cycleId, uint256 _orderAmount) external view returns (uint256)",
             "function claimedAmount(uint256 _cycleId, address user) external view returns (uint256)",
@@ -293,12 +289,10 @@
                 statusDiv.className = "status";
                 const contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, provider);
                 
-                // 1. 查询待领取
                 const amountWei = await contract.getRemainingClaimable(currentCycle, userData.amountWei);
                 const amountStr = ethers.formatUnits(amountWei, 18);
                 document.getElementById('claimableAmount').innerText = parseFloat(amountStr).toFixed(6) + " SDT";
                 
-                // 2. 查询累计已领取 (利用 public mapping)
                 const claimedWei = await contract.claimedAmount(currentCycle, userAddress);
                 const claimedStr = ethers.formatUnits(claimedWei, 18);
                 document.getElementById('claimedTotal').innerText = parseFloat(claimedStr).toFixed(6) + " SDT";
@@ -310,37 +304,34 @@
             }
         }
 
-        // 查询历史事件
+        // 优化后的查历史：查询最近 10000 个块（约8小时），避免节点崩溃，并提供跳转入口
         async function fetchHistory() {
-            historyList.innerHTML = "<div style='color:#888; text-align:center; padding:10px;'>正在拉取链上记录...</div>";
+            historyList.innerHTML = "<div style='color:#888; text-align:center; padding:10px;'>正在拉取近期链上记录...</div>";
             try {
                 const contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, provider);
                 
-                // 过滤 SDTClaimed 事件：过滤条件为 用户地址 和 周期ID
-                // 注意：公共 RPC 节点通常限制查询区块范围，这里为了性能，建议从合约部署的区块开始查
-                // 这里为了演示，不传 fromBlock 会查最近的（部分节点可能报错），稳妥起见可以写一个近期的块高
-                // 对于 BSC，大概 3秒一个块，一天大概 28800 个块。这里查最近 50000 个块
                 const currentBlock = await provider.getBlockNumber();
-                const fromBlock = currentBlock - 100000; 
+                const fromBlock = currentBlock - 10000; 
                 
                 const filter = contract.filters.SDTClaimed(userAddress, currentCycle);
                 const events = await contract.queryFilter(filter, fromBlock, "latest");
 
                 if (events.length === 0) {
-                    historyList.innerHTML = "<div style='color:#888; text-align:center; padding:10px;'>该周期暂无领取记录</div>";
-                    historyCount.innerText = "共 0 笔";
+                    historyList.innerHTML = `<div style='text-align:center; padding:15px;'>
+                        <div style='color:#888; font-size:12px; margin-bottom:8px;'>近期暂无领取明细</div>
+                        <a href="https://bscscan.com/address/${userAddress}" target="_blank" style="color:var(--primary); font-size:13px; text-decoration:none; border:1px solid var(--primary); padding:4px 10px; border-radius:6px;">去 BscScan 查看全部</a>
+                    </div>`;
+                    historyCount.innerText = "近期 0 笔";
                     return;
                 }
 
                 historyCount.innerText = `共 ${events.length} 笔`;
                 historyList.innerHTML = "";
 
-                // 倒序展示（最新的在最上面）
                 for (let i = events.length - 1; i >= 0; i--) {
                     const ev = events[i];
                     const amountStr = parseFloat(ethers.formatUnits(ev.args.sdtAmount, 18)).toFixed(6);
                     
-                    // 获取时间
                     const block = await provider.getBlock(ev.blockNumber);
                     const date = new Date(block.timestamp * 1000);
                     const timeStr = `${date.getMonth()+1}-${date.getDate()} ${date.getHours().toString().padStart(2,'0')}:${date.getMinutes().toString().padStart(2,'0')}`;
@@ -359,7 +350,11 @@
 
             } catch (error) {
                 console.error("查询历史失败", error);
-                historyList.innerHTML = "<div style='color:#d93025; text-align:center; padding:10px;'>节点限制，无法拉取历史数据，请去浏览器查看。</div>";
+                // 节点拒绝时的容错提示
+                historyList.innerHTML = `<div style='text-align:center; padding:15px;'>
+                    <div style='color:#d93025; font-size:12px; margin-bottom:8px;'>钱包节点限制，无法拉取明细</div>
+                    <a href="https://bscscan.com/address/${userAddress}" target="_blank" style="color:var(--primary); font-size:13px; text-decoration:none; border:1px solid var(--primary); padding:4px 10px; border-radius:6px;">去 BscScan 查看全部</a>
+                </div>`;
             }
         }
 
@@ -383,7 +378,7 @@
                 statusDiv.innerText = "🎉 领取成功！补偿已打入您的钱包。";
                 claimBtn.innerText = "已领取";
                 await checkClaimable(); 
-                await fetchHistory(); // 刷新历史记录
+                await fetchHistory(); 
 
             } catch (error) {
                 console.error(error);
