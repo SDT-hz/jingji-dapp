@@ -348,6 +348,7 @@
                 
                 document.getElementById('claimableAmount').innerText = parseFloat(amountStr).toFixed(6) + " SDT";
                 statusDiv.innerText = "";
+                claimBtn.disabled = false; //
             } catch (error) {
                 statusDiv.innerText = "查询失败，可能网络拥堵，请刷新重试。";
             }
