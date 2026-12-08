@@ -3,19 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>杭州社区SDT竞技领取</title>
+    <title>SDT竞技领取</title>
     <meta name="keywords" content="SDT竞技领取, 游戏竞技杭州社区, 去中心化备用通道, BSC智能合约">
     <style>
         :root { --primary: #6b38fb; --bg: #f5f7fa; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: var(--bg); margin: 0; padding: 15px; display: flex; justify-content: center; align-items: flex-start; min-height: 100vh; box-sizing: border-box; }
         .card { background: white; border-radius: 16px; padding: 24px; width: 100%; max-width: 420px; box-shadow: 0 4px 20px rgba(0,0,0,0.05); text-align: center; margin-top: 5vh; margin-bottom: 5vh;}
         
-        /* Logo 和标题样式调整 */
         .logo-container { display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 12px; }
         .logo-img { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
         .logo-text { font-size: 22px; font-weight: bold; color: var(--primary); }
         
-        /* 长文本副标题适配 */
         .subtitle { color: #666; font-size: 12px; margin-bottom: 25px; line-height: 1.6; text-align: justify; padding: 0 5px; background: #fdfdfd; border-left: 3px solid var(--primary); padding-left: 10px; text-align: left;}
         
         .cycle-selector { display: flex; background: #f0f0f0; border-radius: 10px; padding: 4px; margin-bottom: 20px; }
@@ -52,14 +50,11 @@
 <body>
 
     <div class="card">
-        <!-- 替换 Logo 和 标题 -->
         <div class="logo-container">
-            <!-- 请确保同目录下有一张名为 logo.png 的图片，否则这里会显示裂开的图标 -->
             <img src="./logo.png" alt="SDT Logo" class="logo-img">
             <div class="logo-text">游戏竞技杭州社区</div>
         </div>
         
-        <!-- 替换为较长的备用通道说明 -->
         <div class="subtitle">
             去中心化资产备用领取通道：该通道采用 GitHub 永久开源静态页面实现。当 DApp 因各种原因关闭服务后，该页面解决了部分玩家动手能力不足无法在合约领取的弊端。将合约的各项数值抓取后，在该永久页面实现一键领取。
         </div>
@@ -185,6 +180,9 @@
         let merkleTreeData = {}; 
         let currentCycle = 1;
 
+        // 💡 核心改动：使用 BSC 官方公共节点来专门查询日志，绕过钱包的限制
+        const readProvider = new ethers.JsonRpcProvider("https://bsc-dataseed.binance.org/");
+
         async function initMerkleTree() {
             const leaves = [];
             RAW_DATA.forEach(([addr, amountStr]) => {
@@ -303,6 +301,7 @@
             try {
                 statusDiv.innerText = "正在查询链上数据...";
                 statusDiv.className = "status";
+                // 读取状态依然用用户的节点（越快越好）
                 const contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, provider);
                 
                 const amountWei = await contract.getRemainingClaimable(currentCycle, userData.amountWei);
@@ -320,12 +319,15 @@
             }
         }
 
+        // 💡 优化的查历史：使用独立的 RPC 节点去查，避免钱包节点拦截
         async function fetchHistory() {
             historyList.innerHTML = "<div style='color:#888; text-align:center; padding:10px;'>正在拉取近期链上记录...</div>";
             try {
-                const contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, provider);
-                const currentBlock = await provider.getBlockNumber();
-                const fromBlock = currentBlock - 10000; 
+                const contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, readProvider);
+                
+                const currentBlock = await readProvider.getBlockNumber();
+                // BSC 官方节点查询限制通常是最多 5000 个区块跨度
+                const fromBlock = currentBlock - 5000; 
                 
                 const filter = contract.filters.SDTClaimed(userAddress, currentCycle);
                 const events = await contract.queryFilter(filter, fromBlock, "latest");
@@ -345,7 +347,9 @@
                 for (let i = events.length - 1; i >= 0; i--) {
                     const ev = events[i];
                     const amountStr = parseFloat(ethers.formatUnits(ev.args.sdtAmount, 18)).toFixed(6);
-                    const block = await provider.getBlock(ev.blockNumber);
+                    
+                    // 获取区块时间用 readProvider 查
+                    const block = await readProvider.getBlock(ev.blockNumber);
                     const date = new Date(block.timestamp * 1000);
                     const timeStr = `${date.getMonth()+1}-${date.getDate()} ${date.getHours().toString().padStart(2,'0')}:${date.getMinutes().toString().padStart(2,'0')}`;
 
@@ -364,7 +368,7 @@
             } catch (error) {
                 console.error("查询历史失败", error);
                 historyList.innerHTML = `<div style='text-align:center; padding:15px;'>
-                    <div style='color:#d93025; font-size:12px; margin-bottom:8px;'>钱包节点限制，无法拉取明细</div>
+                    <div style='color:#d93025; font-size:12px; margin-bottom:8px;'>节点繁忙，无法拉取明细</div>
                     <a href="https://bscscan.com/address/${userAddress}" target="_blank" style="color:var(--primary); font-size:13px; text-decoration:none; border:1px solid var(--primary); padding:4px 10px; border-radius:6px;">去 BscScan 查看全部</a>
                 </div>`;
             }
